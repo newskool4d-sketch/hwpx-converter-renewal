@@ -2070,6 +2070,9 @@ def _blank_line(hwp):
 
 # 글꼴(2026-11-30 ICE Plan Studio 공문 조판 결정 이식, f2cae44): 본문은 휴먼명조, 표·코드는 맑은 고딕을
 # 일곱 언어 슬롯 모두에 둔다 — 종전 영문 Arial·나머지 슬롯 함초롬바탕(새 문서 기본값 상속)을 한 글꼴로 정리.
+# 슬롯 원칙(2026-12-01 사용자 판정): 정본 코드에 대응 지정이 있으면 따르고, 없으면 휴먼명조. 정본의 ○ 기호
+# 한양신명조는 이 변환기에 ○ 항목 기호가 없어 해당 없음(원문 ○는 본문 슬롯대로 휴먼명조). 코드의 맑은 고딕은
+# 슬롯이 아니라 역할 지정(Vault 서식 정본 §7-1 '코드·고정폭')이라 유지.
 _CHAR_FACE_ITEMS = (
     'FaceNameHangul', 'FaceNameLatin', 'FaceNameHanja', 'FaceNameJapanese',
     'FaceNameOther', 'FaceNameSymbol', 'FaceNameUser',
