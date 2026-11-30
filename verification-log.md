@@ -286,3 +286,6 @@
   4. 경계 사례(짧은 라벨 열이 칸 폭을 조금 넘어 '생태탐/사'로 나뉨): 그대로 둠.
   5. COM `'Align'` 결함: 차후 정리.
 - 검증: `py_compile` OK, unittest 461 OK(skip 3, 11-30과 같음). 주석만 바뀌어 실COM 재실행 안 함.
+- 후속(같은 날):
+  - `~/.claude/to_hwpx_com.py`는 이 저장소 원래 checkout에 위임하는 wrapper로 확인. 원래 checkout `main`을 `23f04ec`에서 `c30d80a`로 fast-forward함(사용자 선택, 푸시 안 함). wrapper 경로로 개정 정본 값 15/15 로드, `--help` 정상 — 실COM 변환은 안 함.
+  - 정본 §10(행 높이·점검표 표현)도 현행 코드에 맞게 로컬 반영(12,204 → 12,461 bytes, 초안과 바이트 동일).
