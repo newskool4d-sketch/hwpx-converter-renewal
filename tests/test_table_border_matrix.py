@@ -1,8 +1,8 @@
-"""정본 §8-6 표 테두리 매트릭스 계약.
+"""본청 실물형 표 테두리 매트릭스 계약(2026-11-30 공문 조판 결정, 정본 §8-6 대체).
 
-외곽선 SOLID 0.4mm, 내부선 SOLID 0.12mm,
-헤더 하단 DOUBLE_SLIM 0.5mm(본문 1행 상단 미러링), 셀 좌우 안여백 510 hwpunit.
-셀 위치 판정은 병합 span 범위 기준.
+윗선·마지막 행 아래 SOLID 0.4mm, 안쪽 SOLID 0.1mm, 바깥 좌우선 없음,
+헤더 하단 DOUBLE_SLIM 0.5mm(본문 1행 상단 미러링), 선은 모두 회색 #808080, 머리글 연청 #DFE6F7,
+셀 안여백 좌우 510·위아래 141 hwpunit. 셀 위치 판정은 병합 span 범위 기준.
 """
 
 import tempfile
@@ -19,8 +19,11 @@ HC = "http://www.hancom.co.kr/hwpml/2011/core"
 NS = {"hp": HP, "hh": HH, "hc": HC}
 
 OUTER = ("SOLID", "0.4 mm")
-INNER = ("SOLID", "0.12 mm")
+INNER = ("SOLID", "0.1 mm")
 HEADER_SEP = ("DOUBLE_SLIM", "0.5 mm")
+NONE = ("NONE", "0.1 mm")
+LINE_COLOR = "#808080"
+HEADER_FILL = "#DFE6F7"
 
 
 def make_header_xml():
@@ -114,11 +117,23 @@ class BorderMatrixTests(unittest.TestCase):
 
     def test_header_left_corner_cell(self):
         bf = self.bf(0, 0)
-        self.assertEqual(side(bf, "left"), OUTER)
+        self.assertEqual(side(bf, "left"), NONE)
         self.assertEqual(side(bf, "top"), OUTER)
         self.assertEqual(side(bf, "right"), INNER)
         self.assertEqual(side(bf, "bottom"), HEADER_SEP)
-        self.assertEqual(fill_color(bf), "#C8C8C8")
+        self.assertEqual(fill_color(bf), HEADER_FILL)
+
+    def test_all_lines_are_gray(self):
+        for row, col in ((0, 0), (1, 1), (3, 2)):
+            bf = self.bf(row, col)
+            for name in ("left", "right", "top", "bottom"):
+                self.assertEqual(bf.find(f"hh:{name}Border", NS).get("color"), LINE_COLOR)
+
+    def test_table_frame_border_has_no_lines(self):
+        ref = self.section_root.find(".//hp:tbl", NS).get("borderFillIDRef")
+        frame = self.header_root.find(f'.//hh:borderFill[@id="{ref}"]', NS)
+        for name in ("left", "right", "top", "bottom"):
+            self.assertEqual(side(frame, name)[0], "NONE")
 
     def test_header_double_line_mirrored_on_body_first_row(self):
         self.assertEqual(side(self.bf(0, 1), "bottom"), HEADER_SEP)
@@ -132,7 +147,7 @@ class BorderMatrixTests(unittest.TestCase):
 
     def test_bottom_right_corner_cell(self):
         bf = self.bf(3, 2)
-        self.assertEqual(side(bf, "right"), OUTER)
+        self.assertEqual(side(bf, "right"), NONE)
         self.assertEqual(side(bf, "bottom"), OUTER)
         self.assertEqual(side(bf, "left"), INNER)
         self.assertEqual(side(bf, "top"), INNER)
@@ -143,6 +158,8 @@ class BorderMatrixTests(unittest.TestCase):
         self.assertIsNotNone(margin)
         self.assertEqual(margin.get("left"), "510")
         self.assertEqual(margin.get("right"), "510")
+        self.assertEqual(margin.get("top"), "141")
+        self.assertEqual(margin.get("bottom"), "141")
 
 
 class BorderMatrixEdgeCaseTests(unittest.TestCase):
@@ -151,19 +168,19 @@ class BorderMatrixEdgeCaseTests(unittest.TestCase):
         bf = cell_border_fill(header_root, section_root, 0, 1)
         self.assertEqual(side(bf, "top"), OUTER)
         self.assertEqual(side(bf, "bottom"), OUTER)
-        self.assertEqual(fill_color(bf), "#C8C8C8")
+        self.assertEqual(fill_color(bf), HEADER_FILL)
 
-    def test_single_column_table_left_right_both_outer(self):
+    def test_single_column_table_has_no_vertical_lines(self):
         header_root, section_root = apply_and_read(rows=3, cols=1)
         bf = cell_border_fill(header_root, section_root, 1, 0)
-        self.assertEqual(side(bf, "left"), OUTER)
-        self.assertEqual(side(bf, "right"), OUTER)
+        self.assertEqual(side(bf, "left"), NONE)
+        self.assertEqual(side(bf, "right"), NONE)
 
-    def test_merged_cell_touching_right_edge_gets_outer_right(self):
+    def test_merged_cell_touching_right_edge_has_no_right_line(self):
         # 본문 1행 (1,1)이 (1,2)를 흡수 → span 범위가 우측 외곽에 닿음
         header_root, section_root = apply_and_read(rows=4, cols=3, merged_cells=[[1, 1, 1, 2]])
         bf = cell_border_fill(header_root, section_root, 1, 1)
-        self.assertEqual(side(bf, "right"), OUTER)
+        self.assertEqual(side(bf, "right"), NONE)
         self.assertEqual(side(bf, "left"), INNER)
         self.assertEqual(side(bf, "top"), HEADER_SEP)
 

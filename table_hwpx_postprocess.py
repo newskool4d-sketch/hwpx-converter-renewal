@@ -12,13 +12,20 @@ from hwpx_layout import calc_row_heights
 from hwpx_layout import calc_table_after_para_space
 from hwpx_layout import calc_table_cell_margin
 from hwpx_layout import calc_table_cell_para_space
+from hwpx_layout import cell_wraps
+from hwpx_layout import normalize_table_rows
 from table_model import TableBlock
 from table_model import TableLayout
 from table_model import table_layout_from_block
 from table_model import table_layout_for
-from table_hwpx_styles import CellBorderSpec
+from table_hwpx_styles import CELL_PARA_SHORT
+from table_hwpx_styles import CELL_PARA_WRAP
+from table_hwpx_styles import CellParaStyle
 from table_hwpx_styles import HP_NS
+from table_hwpx_styles import TABLE_FRAME_SPEC
 from table_hwpx_styles import ensure_cell_border_fill
+from table_hwpx_styles import ensure_cell_char_pr
+from table_hwpx_styles import ensure_cell_para_pr
 from table_hwpx_styles import positional_border_spec
 from table_hwpx_styles import register_hwpx_namespaces
 from table_hwpx_styles import serialize_hwpml_part
@@ -215,6 +222,57 @@ def _remove_covered_cells(tbl: ET.Element, spans: dict[tuple[int, int], list[int
     return removed
 
 
+def _wrapping_columns(
+    layout: TableLayout, widths: Sequence[int], spans: dict[tuple[int, int], list[int]]
+) -> list[bool]:
+    """열마다 본문 칸 중 하나라도 줄이 넘어가는가 — 넘어가는 열은 양쪽 정렬·글자 단위, 나머지는 가운데·어절 단위.
+
+    머리글 행(0행)은 판정에서 뺀다(항상 가운데·어절 단위). 병합 칸은 병합 범위 폭으로 판정해 시작 열에 반영한다.
+    """
+    normalized, _ = normalize_table_rows(layout.header, layout.rows)
+    wrapping = [False] * len(widths)
+    for row_index, row in enumerate(normalized[1:], start=1):
+        for col_index, text in enumerate(row[: len(widths)]):
+            span = spans.get((row_index, col_index))
+            col_span = span[3] if span is not None else 1
+            if cell_wraps(text, sum(widths[col_index : col_index + col_span])):
+                wrapping[col_index] = True
+    return wrapping
+
+
+def _restyle_cell_text(
+    tc: ET.Element,
+    header_root: ET.Element,
+    para_style: CellParaStyle,
+    para_cache: dict[tuple[str, CellParaStyle], str],
+    char_cache: dict[str, str],
+) -> tuple[bool, bool]:
+    """셀 문단·글자를 셀 전용 속성으로 재지정한다. 반환: (section 변경, header 변경).
+
+    COM이 셀 안에서 준 정렬은 문단 속성에 남지 않고(셀 문단이 본문과 같은 속성을 씀), 줄간격도 본문과 같아
+    후처리에서 셀 전용 속성으로 바꾼다.
+    """
+    section_changed = False
+    header_changed = False
+    for para in tc.findall(".//hp:p", NS):
+        para_ref = para.attrib.get("paraPrIDRef")
+        para_result = ensure_cell_para_pr(header_root, para_ref, para_style, para_cache) if para_ref is not None else None
+        if para_result is not None:
+            header_changed = header_changed or para_result.changed
+            if para_ref != para_result.ref_id:
+                para.set("paraPrIDRef", para_result.ref_id)
+                section_changed = True
+        for run in para.findall("hp:run", NS):
+            char_ref = run.attrib.get("charPrIDRef")
+            char_result = ensure_cell_char_pr(header_root, char_ref, char_cache) if char_ref is not None else None
+            if char_result is not None:
+                header_changed = header_changed or char_result.changed
+                if char_ref != char_result.ref_id:
+                    run.set("charPrIDRef", char_result.ref_id)
+                    section_changed = True
+    return section_changed, header_changed
+
+
 def _layout_for(layout: TableLayout | TableBlock, total_width: int) -> TableLayout:
     if isinstance(layout, TableLayout):
         return table_layout_for(
@@ -261,6 +319,9 @@ def apply_table_width_profiles(hwpx_path, table_layouts: Sequence[TableLayout | 
         header_root = _read_header_root(hwpx_path, header_name)
         changed = False
         header_changed = False
+        # 셀 전용 문단·글자 속성은 문서 안 모든 표가 원본 속성별로 하나씩 같이 쓴다.
+        para_cache: dict[tuple[str, CellParaStyle], str] = {}
+        char_cache: dict[str, str] = {}
         text_width = _section_text_width(root)
         for table_index, tbl in enumerate(root.findall(".//hp:tbl", NS)):
             if table_index >= len(table_layouts):
@@ -281,7 +342,7 @@ def apply_table_width_profiles(hwpx_path, table_layouts: Sequence[TableLayout | 
             row_heights = calc_row_heights(layout.header, layout.rows, widths)
             if sz is not None:
                 changed = _set_attrs(sz, {"width": sum(widths), "height": sum(row_heights)}) or changed
-            body_ref = ensure_cell_border_fill(header_root, CellBorderSpec()) if header_root is not None else None
+            body_ref = ensure_cell_border_fill(header_root, TABLE_FRAME_SPEC) if header_root is not None else None
             header_changed = header_changed or bool(body_ref and body_ref.changed)
             if body_ref is not None:
                 tbl.set("borderFillIDRef", body_ref.border_id)
@@ -296,6 +357,7 @@ def apply_table_width_profiles(hwpx_path, table_layouts: Sequence[TableLayout | 
                 notes.append(
                     f"[확인 필요] 표 {table_index + 1}: 병합 대상 칸에 내용이 있어 병합 {len(text_spans)}건을 적용하지 않았습니다. 원본 표와 대조하세요."
                 )
+            wrapping = _wrapping_columns(layout, widths, spans)
             cell_para_space = calc_table_cell_para_space(layout.header, layout.rows, widths)
             after_para_space = calc_table_after_para_space(layout.header, layout.rows, widths)
             changed = _ensure_table_cell_margin(tbl, calc_table_cell_margin(layout.header, layout.rows, widths)) or changed
@@ -337,6 +399,10 @@ def apply_table_width_profiles(hwpx_path, table_layouts: Sequence[TableLayout | 
                     if tc.attrib.get("borderFillIDRef") != cell_ref.border_id:
                         tc.set("borderFillIDRef", cell_ref.border_id)
                         changed = True
+                    para_style = CELL_PARA_WRAP if row > 0 and 0 <= col < len(wrapping) and wrapping[col] else CELL_PARA_SHORT
+                    cell_changed, cell_header_changed = _restyle_cell_text(tc, header_root, para_style, para_cache, char_cache)
+                    changed = cell_changed or changed
+                    header_changed = header_changed or cell_header_changed
                 tc.set("hasMargin", "1")
                 changed = _ensure_cell_margin(tc, layout) or changed
                 changed = _compact_cell_paragraphs(tc, cell_para_space) or changed

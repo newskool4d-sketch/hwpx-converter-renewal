@@ -99,7 +99,7 @@ Source fingerprints are checked before saving. Existing document files cannot be
 - **Layout preservation** inserts each page as a 200-DPI RGB image through PyMuPDF. The visual layout is preserved; the page content is not editable text.
 - **Editable extraction** creates searchable HWP paragraphs and tables. Complex positioning, fonts, and scanned pages may need further work.
 
-The default editable PDF path rebuilds content through COM rather than directly importing HWPX XML. Its defaults include 160% line spacing, paragraph-after spacing 2, default character scale/spacing, and Korean noun-plus-postposition wrapping protection.
+The default editable PDF path rebuilds content through COM rather than directly importing HWPX XML. Its defaults include 160% line spacing (table cells: 150%), paragraph-after spacing 2, default character scale/spacing (table cells: -3% spacing), and character-unit Korean line breaking (short table cells and header cells break by word).
 
 The `full` stack prefers `opendataloader-pdf` when Java 11+ is available. Otherwise, the GUI reports the diagnostic and uses the installed local `pdfplumber`/PyMuPDF/pypdf fallback. Check Java with `java -version`.
 

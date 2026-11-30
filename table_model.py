@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from hwpx_layout import TABLE_CELL_INNER_MARGIN
 from hwpx_layout import TABLE_TOTAL_WIDTH
 from table_grid import TableValue
 from table_grid import int_rows_value
@@ -25,10 +26,12 @@ class TableCellStyle:
     body_align: int = 1
     header_fill_color: int = HEADER_FILL_COLOR
     border_width: int = 10
-    margin_left: int = 510  # 정본 §8-6: 셀 좌우 안여백 1.8mm
-    margin_right: int = 510
-    margin_top: int = 200  # 셀 위아래 안여백 각각 약 0.7mm
-    margin_bottom: int = 200
+    # 셀 안여백 좌우 1.8mm(정본 §8-6)·위아래 0.5mm(본청 실물형 표, 2026-11-30 — 종전 0.7mm).
+    # 셀은 hasMargin="1"로 이 값을 직접 쓰고, COM이 만든 표 inMargin(한글 기본값)도 같은 510·141이다.
+    margin_left: int = TABLE_CELL_INNER_MARGIN['left']
+    margin_right: int = TABLE_CELL_INNER_MARGIN['right']
+    margin_top: int = TABLE_CELL_INNER_MARGIN['top']
+    margin_bottom: int = TABLE_CELL_INNER_MARGIN['bottom']
 
 
 @dataclass(frozen=True, slots=True)

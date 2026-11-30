@@ -10,9 +10,21 @@ CellValue = str | int | float | None
 Rows = Sequence[Sequence[CellValue]]
 Spacing = dict[str, int]
 
-TABLE_TOTAL_WIDTH, TABLE_MIN_ROW_HEIGHT, TABLE_MAX_ROW_HEIGHT = 14000, 900, 7600
-TABLE_LINE_HEIGHT, TABLE_CELL_HPAD, TABLE_UNIT_PER_VISUAL = 560, 240, 135
+TABLE_TOTAL_WIDTH = 14000
+TABLE_CELL_HPAD, TABLE_UNIT_PER_VISUAL = 240, 135
 TABLE_CELL_MARGIN: Final[Spacing] = {'left': 120, 'right': 120, 'top': 80, 'bottom': 80}
+
+# 본청 실물형 표(2026-11-30, ICE Plan Studio f2cae44 공문 조판 결정 이식) — 셀 글자 맑은 고딕 12pt·줄간격 150%,
+# 셀 안여백 좌우 510·위아래 141(1.8·0.5mm). 행 높이는 줄 수에 맞춘다: 한 줄 1,900 = 글자 1,200 + 안여백 282
+# + 위아래 여유 418, 줄이 늘 때마다 줄 거리 1,800. 높이는 최소값이라 추정이 모자라면 한글이 행을 늘린다.
+TABLE_CELL_INNER_MARGIN: Final[Spacing] = {'left': 510, 'right': 510, 'top': 141, 'bottom': 141}
+TABLE_CELL_FONT_HEIGHT, TABLE_CELL_LINE_SPACING, TABLE_ROW_SLACK = 1200, 150, 209
+TABLE_CELL_LINE_PITCH: Final = TABLE_CELL_FONT_HEIGHT * TABLE_CELL_LINE_SPACING // 100
+TABLE_MIN_ROW_HEIGHT: Final = (
+    TABLE_CELL_FONT_HEIGHT + TABLE_CELL_INNER_MARGIN['top'] + TABLE_CELL_INNER_MARGIN['bottom'] + 2 * TABLE_ROW_SLACK
+)
+# 칸 글자 폭 추정(HWPUNIT, 열 정렬·행 높이 판정용) — 넓은 글자(U+2E80 이상: 한글·한자 등)와 좁은 글자.
+TABLE_WIDE_CHAR_WIDTH, TABLE_NARROW_CHAR_WIDTH = 1170, 620
 TABLE_CELL_PARA_SPACE: Final[Spacing] = {'spaceBefore': 0, 'spaceAfter': 0}
 TABLE_AFTER_PARA_SPACE: Final[Spacing] = {'spaceBefore': 160, 'spaceAfter': 0}
 
@@ -293,12 +305,43 @@ def calc_table_after_para_space(header: Sequence[CellValue], rows: Rows, col_wid
     return {'spaceBefore': 120 if max(lines) >= 5 else 180, 'spaceAfter': 0}
 
 
+def cell_text_width(text: CellValue) -> int:
+    """표 칸 글 한 줄의 폭 추정(HWPUNIT) — 넓은 글자 1,170·좁은 글자 620."""
+    return sum(
+        TABLE_WIDE_CHAR_WIDTH if ord(char) >= 0x2E80 else TABLE_NARROW_CHAR_WIDTH
+        for char in str(text or '')
+        if char not in '\r\n'
+    )
+
+
+def _cell_text_room(width: int) -> int:
+    # 좌우 안여백보다 좁은 열(원본 열 너비 비율 그대로)에서도 줄마다 넓은 글자 한 자는 들어간다고 본다 —
+    # 하한이 없으면 줄 수·행 높이가 글자 폭만큼 폭주한다(종전 7,600 상한이 막던 경우).
+    return max(width - TABLE_CELL_INNER_MARGIN['left'] - TABLE_CELL_INNER_MARGIN['right'], TABLE_WIDE_CHAR_WIDTH)
+
+
+def cell_line_count(text: CellValue, width: int) -> int:
+    """칸 줄 수 추정 — 강제 줄바꿈으로 나뉜 줄마다 글자 폭을 칸 글자 폭(열 너비 − 좌우 안여백)으로 나눠 올림."""
+    room = _cell_text_room(width)
+    return sum(max(1, math.ceil(cell_text_width(part) / room)) for part in (str(text or '').splitlines() or ['']))
+
+
+def cell_wraps(text: CellValue, width: int) -> bool:
+    """칸 글이 한 줄을 넘어가는가(양쪽 정렬·글자 단위 열 판정) — 강제 줄바꿈 자체는 넘김으로 보지 않는다."""
+    room = _cell_text_room(width)
+    return any(cell_text_width(part) > room for part in str(text or '').splitlines())
+
+
 def calc_row_heights(header: Sequence[CellValue], rows: Rows, col_widths: Sequence[int]) -> list[int]:
+    """본청 실물형 표 행 높이 — 글자와 위아래 선 사이를 한 줄·여러 줄 칸 모두 같게(약 1.2mm) 둔다."""
     if not col_widths:
         return []
-    margins = calc_table_cell_margin(header, rows, col_widths)
+    normalized, col_count = normalize_table_rows(header or [], rows or [])
     heights = []
-    for lines in _line_counts(header, rows, col_widths):
-        height = margins['top'] + margins['bottom'] + lines * TABLE_LINE_HEIGHT
-        heights.append(max(TABLE_MIN_ROW_HEIGHT, min(TABLE_MAX_ROW_HEIGHT, height)))
+    for row in normalized:
+        lines = max(
+            (cell_line_count(row[index], col_widths[min(index, len(col_widths) - 1)]) for index in range(col_count)),
+            default=1,
+        )
+        heights.append(TABLE_MIN_ROW_HEIGHT + (lines - 1) * TABLE_CELL_LINE_PITCH)
     return heights

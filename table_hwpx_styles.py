@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Final
+import copy
 import re
 import xml.etree.ElementTree as ET
+
+from hwpx_layout import TABLE_CELL_LINE_SPACING
 
 
 HH_NS: Final = "http://www.hancom.co.kr/hwpml/2011/head"
@@ -34,21 +37,41 @@ HWPML_ROOT_NAMESPACES: Final[dict[str, str]] = {
 }
 _XML_DECLARATION: Final = '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n'
 _ROOT_TAG_NAME_RE: Final = re.compile(r"<[^\s/>]+")
-TABLE_BORDER_WIDTH: Final = "0.12 mm"
 DIAGONAL_BORDER_WIDTH: Final = "0.1 mm"
-TABLE_BORDER_COLOR: Final = "#000000"
+DIAGONAL_BORDER_COLOR: Final = "#000000"
 BORDER_NAMES: Final = ("leftBorder", "rightBorder", "topBorder", "bottomBorder")
+CHAR_LANGS: Final = ("hangul", "latin", "hanja", "japanese", "other", "symbol", "user")
 
-# 정본 §8-6: 외곽 SOLID 0.4mm / 내부 SOLID 0.12mm / 헤더 하단 DOUBLE_SLIM 0.5mm
-BorderSide = tuple[str, str]
-INNER_SIDE: Final[BorderSide] = ("SOLID", TABLE_BORDER_WIDTH)
-OUTER_SIDE: Final[BorderSide] = ("SOLID", "0.4 mm")
-HEADER_SEP_SIDE: Final[BorderSide] = ("DOUBLE_SLIM", "0.5 mm")
+# 본청 실물형 표(2026-11-30, ICE Plan Studio f2cae44 공문 조판 결정 이식): 윗선·마지막 행 아래 0.4mm,
+# 머리글 아래 이중선 0.5mm, 바깥 좌우선 없음, 안쪽 0.1mm — 선은 모두 회색(#808080, 정본 코드의 단일 선 색).
+# 정본 §8-6(외곽 사방 0.4mm·내부 0.12mm·검정)과 다르다. 선 굵기는 한글 고정 목록 값만 쓴다.
+# 면 = (종류, 굵기, 색)
+BorderSide = tuple[str, str, str]
+TABLE_LINE_COLOR: Final = "#808080"
+INNER_SIDE: Final[BorderSide] = ("SOLID", "0.1 mm", TABLE_LINE_COLOR)
+OUTER_SIDE: Final[BorderSide] = ("SOLID", "0.4 mm", TABLE_LINE_COLOR)
+HEADER_SEP_SIDE: Final[BorderSide] = ("DOUBLE_SLIM", "0.5 mm", TABLE_LINE_COLOR)
+NONE_SIDE: Final[BorderSide] = ("NONE", "0.1 mm", TABLE_LINE_COLOR)
+
+# 표 셀 문단(본청 실물형): 짧은 칸·머리글은 가운데·어절 단위, 줄이 넘어가는 칸은 양쪽 정렬·글자 단위,
+# 셀 줄간격 150%, 문단 위아래 간격 0. 줄 나눔 속성 이름은 동작과 반대다 —
+# breakNonLatinWord="KEEP_WORD"가 한글 '글자 단위', "BREAK_WORD"가 '어절 단위'(한글 실측, ICE Plan Studio 검토 §7-2).
+# '글자 단위로 고친다'며 BREAK_WORD로 바꾸면 반대로 어절 단위가 된다.
+CellParaStyle = tuple[str, str]  # (가로 정렬, breakNonLatinWord)
+CELL_PARA_SHORT: Final[CellParaStyle] = ("CENTER", "BREAK_WORD")
+CELL_PARA_WRAP: Final[CellParaStyle] = ("JUSTIFY", "KEEP_WORD")
+CELL_CHAR_SPACING: Final = -3  # 셀 글자 자간 % (머리글·본문 공통)
 
 
 @dataclass(frozen=True, slots=True)
 class BorderFillResult:
     border_id: str
+    changed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class StyleRefResult:
+    ref_id: str
     changed: bool
 
 
@@ -59,6 +82,11 @@ class CellBorderSpec:
     top: BorderSide = INNER_SIDE
     bottom: BorderSide = INNER_SIDE
     fill_color: str | None = None
+
+
+# 표 자체 테두리(hp:tbl borderFillIDRef)는 선 없이 둔다 — 셀마다 위치별 테두리를 쓰므로 표 테두리에 선이 있으면
+# 바깥 좌우선이 되살아날 수 있다(정본 코드와 같은 처리).
+TABLE_FRAME_SPEC: Final = CellBorderSpec(left=NONE_SIDE, right=NONE_SIDE, top=NONE_SIDE, bottom=NONE_SIDE)
 
 
 def register_hwpx_namespaces() -> None:
@@ -102,18 +130,19 @@ def positional_border_spec(
     col_count: int,
     header_fill_color: int | None = None,
 ) -> CellBorderSpec:
-    """셀 위치(병합 span 범위 기준)에 따른 정본 §8-6 테두리 스펙.
+    """셀 위치(병합 span 범위 기준)에 따른 본청 실물형 테두리 스펙.
 
-    외곽 접촉이 헤더 경계 이중선보다 우선한다 — 1행 표의 하단은 외곽선.
+    윗선·아랫선 접촉이 헤더 경계 이중선보다 우선한다 — 1행 표의 하단은 0.4mm 선.
     이중선은 헤더 하단과 본문 1행 상단 양쪽에 선언해 렌더링을 일관시킨다.
+    바깥 좌우선은 없다 — 1열 표는 세로선이 하나도 없다.
     """
     touches_top = row == 0
     touches_bottom = row + row_span >= row_count
     top = OUTER_SIDE if touches_top else (HEADER_SEP_SIDE if row == 1 else INNER_SIDE)
     bottom = OUTER_SIDE if touches_bottom else (HEADER_SEP_SIDE if row + row_span == 1 else INNER_SIDE)
     return CellBorderSpec(
-        left=OUTER_SIDE if col == 0 else INNER_SIDE,
-        right=OUTER_SIDE if col + col_span >= col_count else INNER_SIDE,
+        left=NONE_SIDE if col == 0 else INNER_SIDE,
+        right=NONE_SIDE if col + col_span >= col_count else INNER_SIDE,
         top=top,
         bottom=bottom,
         fill_color=_rgb_color(header_fill_color) if row == 0 and header_fill_color is not None else None,
@@ -151,7 +180,7 @@ def _set_border_fill_count(border_fills: ET.Element) -> None:
 
 
 def _border_fill_matches(border_fill: ET.Element, spec: CellBorderSpec) -> bool:
-    for border_name, (line_type, line_width) in _spec_sides(spec).items():
+    for border_name, (line_type, line_width, line_color) in _spec_sides(spec).items():
         border = border_fill.find(f"hh:{border_name}", XML_NS)
         if border is None:
             return False
@@ -159,7 +188,7 @@ def _border_fill_matches(border_fill: ET.Element, spec: CellBorderSpec) -> bool:
             return False
         if border.attrib.get("width") != line_width:
             return False
-        if border.attrib.get("color") != TABLE_BORDER_COLOR:
+        if border.attrib.get("color") != line_color:
             return False
     win_brush = border_fill.find("hc:fillBrush/hc:winBrush", XML_NS)
     if spec.fill_color is None:
@@ -174,16 +203,16 @@ def _make_border_fill(spec: CellBorderSpec) -> ET.Element:
     )
     ET.SubElement(border_fill, f"{{{HH_NS}}}slash", {"type": "NONE", "Crooked": "0", "isCounter": "0"})
     ET.SubElement(border_fill, f"{{{HH_NS}}}backSlash", {"type": "NONE", "Crooked": "0", "isCounter": "0"})
-    for border_name, (line_type, line_width) in _spec_sides(spec).items():
+    for border_name, (line_type, line_width, line_color) in _spec_sides(spec).items():
         ET.SubElement(
             border_fill,
             f"{{{HH_NS}}}{border_name}",
-            {"type": line_type, "width": line_width, "color": TABLE_BORDER_COLOR},
+            {"type": line_type, "width": line_width, "color": line_color},
         )
     ET.SubElement(
         border_fill,
         f"{{{HH_NS}}}diagonal",
-        {"type": "SOLID", "width": DIAGONAL_BORDER_WIDTH, "color": TABLE_BORDER_COLOR},
+        {"type": "SOLID", "width": DIAGONAL_BORDER_WIDTH, "color": DIAGONAL_BORDER_COLOR},
     )
     if spec.fill_color is not None:
         fill_brush = ET.SubElement(border_fill, f"{{{HC_NS}}}fillBrush")
@@ -209,3 +238,79 @@ def ensure_cell_border_fill(header_root: ET.Element, spec: CellBorderSpec) -> Bo
     if border_fills is None:
         raise ValueError("header.xml borderFills not found")
     return _ensure_border_fill(border_fills, spec)
+
+
+def _clone_header_item(header_root: ET.Element, container_tag: str, item_tag: str, source_id: str) -> ET.Element | None:
+    """header 속성 목록의 원본을 복제해 맨 뒤 번호로 덧붙인다(원본이 없으면 None).
+
+    한글은 IDRef를 목록 위치로 찾으므로 새 번호는 '최대 번호 + 1'로 빈 번호 없이 잇고 itemCnt를 맞춘다.
+    """
+    container = header_root.find(f".//hh:{container_tag}", XML_NS)
+    if container is None:
+        return None
+    items = container.findall(f"hh:{item_tag}", XML_NS)
+    source = next((item for item in items if item.attrib.get("id") == source_id), None)
+    if source is None:
+        return None
+    clone = copy.deepcopy(source)
+    clone.set("id", str(max((int(item.attrib["id"]) for item in items if item.attrib.get("id", "").isdigit()), default=-1) + 1))
+    container.append(clone)
+    container.set("itemCnt", str(len(items) + 1))
+    return clone
+
+
+def ensure_cell_para_pr(
+    header_root: ET.Element,
+    source_id: str,
+    style: CellParaStyle,
+    cache: dict[tuple[str, CellParaStyle], str],
+) -> StyleRefResult | None:
+    """표 셀 전용 문단 속성 — 원본(COM이 본문과 함께 쓰는 속성)을 복제해 정렬·줄 나눔·줄간격만 바꾼다.
+
+    줄간격·위아래 간격은 직접 자식과 hp:switch 안 case·default에 모두 있어 전부 바꾼다(한글은 case를 읽는다).
+    """
+    key = (source_id, style)
+    if key in cache:
+        return StyleRefResult(ref_id=cache[key], changed=False)
+    clone = _clone_header_item(header_root, "paraProperties", "paraPr", source_id)
+    if clone is None:
+        return None
+    horizontal, break_non_latin = style
+    align = clone.find("hh:align", XML_NS)
+    if align is None:
+        align = ET.Element(f"{{{HH_NS}}}align", {"vertical": "BASELINE"})
+        clone.insert(0, align)
+    align.set("horizontal", horizontal)
+    setting = clone.find("hh:breakSetting", XML_NS)
+    if setting is not None:
+        setting.set("breakNonLatinWord", break_non_latin)
+    for line_spacing in clone.iter(f"{{{HH_NS}}}lineSpacing"):
+        line_spacing.set("type", "PERCENT")
+        line_spacing.set("value", str(TABLE_CELL_LINE_SPACING))
+    for margin in clone.iter(f"{{{HH_NS}}}margin"):
+        for name in ("prev", "next"):
+            spacing = margin.find(f"hc:{name}", XML_NS)
+            if spacing is not None:
+                spacing.set("value", "0")
+    cache[key] = clone.attrib["id"]
+    return StyleRefResult(ref_id=clone.attrib["id"], changed=True)
+
+
+def ensure_cell_char_pr(header_root: ET.Element, source_id: str, cache: dict[str, str]) -> StyleRefResult | None:
+    """표 셀 전용 글자 속성 — 원본을 복제해 자간만 −3%로 둔다(원본은 표 앵커 문단 등과 함께 쓰일 수 있다)."""
+    if source_id in cache:
+        return StyleRefResult(ref_id=cache[source_id], changed=False)
+    clone = _clone_header_item(header_root, "charProperties", "charPr", source_id)
+    if clone is None:
+        return None
+    spacing = clone.find("hh:spacing", XML_NS)
+    if spacing is None:
+        anchor = clone.find("hh:ratio", XML_NS)
+        if anchor is None:
+            anchor = clone.find("hh:fontRef", XML_NS)
+        spacing = ET.Element(f"{{{HH_NS}}}spacing")
+        clone.insert(list(clone).index(anchor) + 1 if anchor is not None else 0, spacing)
+    for lang in CHAR_LANGS:
+        spacing.set(lang, str(CELL_CHAR_SPACING))
+    cache[source_id] = clone.attrib["id"]
+    return StyleRefResult(ref_id=clone.attrib["id"], changed=True)
