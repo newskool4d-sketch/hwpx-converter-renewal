@@ -219,7 +219,7 @@ def _detect_list_item(line, clean=_clean_inline):
 
 
 def _heading_block(level, text, clean):
-    """DOCX·HTML 제목 — 공문 번호(1.·가.·Ⅰ. 등)로 시작하면 목록 항목, 아니면 제목(Markdown 파서와 같은 규칙).
+    """DOCX·HTML·PDF 편집 경로·kordoc 제목 — 공문 번호(1.·가.·Ⅰ. 등)로 시작하면 목록 항목, 아니면 제목(Markdown 파서와 같은 규칙).
 
     번호 제목이 가운데 정렬 제목(H1~H3)으로 가지 않고 항목 체계 들여쓰기를 따르게 한다. 글머리(-·*)는 제목으로 둔다.
     """
@@ -905,7 +905,7 @@ def _odl_element_to_blocks(element):
         level = min(max(int(element.get("heading level", 1)), 1), 3)
         content = element.get("content", "").strip()
         if content:
-            blocks.append({"type": "h", "level": level, "text": content})
+            blocks.append(_heading_block(level, content, str.strip))
 
     elif etype in ("paragraph", "caption"):
         content = element.get("content", "").strip()
@@ -1881,6 +1881,8 @@ def parse_kordoc_document(file_path, package_dir=None):
         error = response.get('error') or {}
         raise RuntimeError('kordoc 읽기 실패: ' + str(error.get('message') or response.get('status')))
     blocks, warnings = kordoc_to_blocks(response['data'])
+    # 번호 제목은 다른 입력 경로와 같이 목록 항목으로(document_ir은 변환기 규칙에 의존하지 않게 여기서 바꾼다).
+    blocks = [_heading_block(block['level'], block['text'], str.strip) if block.get('type') == 'h' else block for block in blocks]
     # Parser warnings may quote document content; regular conversion logs only
     # carry codes. Full details remain in the explicitly requested parse report.
     for warning in response.get('warnings', []):

@@ -103,6 +103,19 @@ class ParserTests(unittest.TestCase):
             [("li", 1, "1.", "1. 추진 배경"), ("li", 2, "가.", "가. 법적 근거")],
         )
 
+    def test_pdf_odl_numbered_headings_become_list_items(self):
+        blocks = []
+        for level, content in ((1, "운영 계획"), (2, "1. 추진 배경"), (3, "가.법적 근거"), (2, "- 참고")):
+            blocks.extend(converter._odl_element_to_blocks({"type": "heading", "heading level": level, "content": content}))
+
+        self.assertEqual(blocks[0], {"type": "h", "level": 1, "text": "운영 계획"})
+        # PDF 추출 텍스트의 '가.법적'처럼 붙은 기호도 본문 항목과 같이 1타로 정규화
+        self.assertEqual(
+            [(b["type"], b.get("depth"), b["text"]) for b in blocks[1:3]],
+            [("li", 1, "1. 추진 배경"), ("li", 2, "가. 법적 근거")],
+        )
+        self.assertEqual(blocks[3], {"type": "h", "level": 2, "text": "- 참고"})
+
     def test_numbered_heading_follows_sihaengmun_roman_rule(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "s.html"
