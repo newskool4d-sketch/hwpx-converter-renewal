@@ -207,7 +207,7 @@ class TableHwpxPostProcessTests(unittest.TestCase):
         if span is None or margin is None:
             self.fail("expected first cell span and margin")
 
-        # 정본 §8-6: 헤더 좌상단 셀 — 외곽 0.4mm, 하단 이중선, 음영 #C8C8C8
+        # 본청 실물형 표: 헤더 좌상단 셀 — 윗선 0.4mm·좌측선 없음, 하단 이중선, 음영 연청 #DFE6F7
         first_fill = header_root.find(f'.//hh:borderFill[@id="{first_cell.get("borderFillIDRef")}"]', NS)
         last_fill = header_root.find(f'.//hh:borderFill[@id="{last_cell.get("borderFillIDRef")}"]', NS)
         if first_fill is None or last_fill is None:
@@ -215,21 +215,23 @@ class TableHwpxPostProcessTests(unittest.TestCase):
         header_brush = first_fill.find("hc:fillBrush/hc:winBrush", NS)
         if header_brush is None:
             self.fail("expected header cell fill brush")
-        self.assertEqual(header_brush.get("faceColor"), "#C8C8C8")
+        self.assertEqual(header_brush.get("faceColor"), "#DFE6F7")
         self.assertEqual(first_cell.get("header"), "1")
         left = first_fill.find("hh:leftBorder", NS)
+        top = first_fill.find("hh:topBorder", NS)
         bottom = first_fill.find("hh:bottomBorder", NS)
-        self.assertEqual((left.get("type"), left.get("width")), ("SOLID", "0.4 mm"))
+        self.assertEqual(left.get("type"), "NONE")
+        self.assertEqual((top.get("type"), top.get("width")), ("SOLID", "0.4 mm"))
         self.assertEqual((bottom.get("type"), bottom.get("width")), ("DOUBLE_SLIM", "0.5 mm"))
-        # 본문 우하단 셀 — 우측·하단 외곽 0.4mm, 음영 없음
+        # 본문 우하단 셀 — 우측선 없음·하단 0.4mm, 음영 없음
         right = last_fill.find("hh:rightBorder", NS)
         last_bottom = last_fill.find("hh:bottomBorder", NS)
-        self.assertEqual((right.get("type"), right.get("width")), ("SOLID", "0.4 mm"))
+        self.assertEqual(right.get("type"), "NONE")
         self.assertEqual((last_bottom.get("type"), last_bottom.get("width")), ("SOLID", "0.4 mm"))
         self.assertIsNone(last_fill.find("hc:fillBrush/hc:winBrush", NS))
         self.assertEqual(span.get("colSpan"), "2")
         self.assertEqual(span.get("rowSpan"), "1")
-        self.assertEqual(margin.attrib, {"left": "510", "right": "510", "top": "200", "bottom": "200"})
+        self.assertEqual(margin.attrib, {"left": "510", "right": "510", "top": "141", "bottom": "141"})
         position = section_root.find(".//hp:tbl/hp:pos", NS)
         self.assertEqual(position.attrib, {"treatAsChar": "0", "flowWithText": "1"})
 

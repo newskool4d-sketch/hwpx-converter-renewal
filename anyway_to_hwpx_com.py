@@ -2068,17 +2068,27 @@ def _blank_line(hwp):
     break_para(hwp)
 
 
+# 글꼴(2026-11-30 ICE Plan Studio 공문 조판 결정 이식, f2cae44): 본문은 휴먼명조, 표·코드는 맑은 고딕을
+# 일곱 언어 슬롯 모두에 둔다 — 종전 영문 Arial·나머지 슬롯 함초롬바탕(새 문서 기본값 상속)을 한 글꼴로 정리.
+# 슬롯 원칙(2026-12-01 사용자 판정): 정본 코드에 대응 지정이 있으면 따르고, 없으면 휴먼명조. 정본의 ○ 기호
+# 한양신명조는 이 변환기에 ○ 항목 기호가 없어 해당 없음(원문 ○는 본문 슬롯대로 휴먼명조). 코드의 맑은 고딕은
+# 슬롯이 아니라 역할 지정(Vault 서식 정본 §7-1 '코드·고정폭')이라 유지.
+_CHAR_FACE_ITEMS = (
+    'FaceNameHangul', 'FaceNameLatin', 'FaceNameHanja', 'FaceNameJapanese',
+    'FaceNameOther', 'FaceNameSymbol', 'FaceNameUser',
+)
+
+
 def set_char_shape(hwp, height=1300, bold=False, italic=False, font='body'):
-    face_hangul = '휴먼명조' if font == 'body' else '맑은 고딕'
-    face_latin = 'Arial'
+    face = '휴먼명조' if font == 'body' else '맑은 고딕'
     act = hwp.CreateAction('CharShape')
     pset = act.CreateSet()
     act.GetDefault(pset)
     pset.SetItem('Height', height)
     pset.SetItem('Bold', bold)
     pset.SetItem('Italic', italic)
-    pset.SetItem('FaceNameHangul', face_hangul)
-    pset.SetItem('FaceNameLatin', face_latin)
+    for item in _CHAR_FACE_ITEMS:
+        pset.SetItem(item, face)
     _require_hwp_success(act.Execute(pset), 'CharShape')
 
 
@@ -2096,7 +2106,11 @@ def set_para_shape(hwp, align=0, space_before=0, space_after=0, indent_left=0, i
     pset.SetItem('LineSpacing', 160)
     pset.SetItem('PrevSpacing', space_before)
     pset.SetItem('NextSpacing', 200 if space_after == 0 else space_after)
-    pset.SetItem('BreakNonLatinWord', 0)
+    # 한글 줄 나눔(2026-11-30 공문 조판 결정): 본문은 글자 단위 — 종전 어절 단위('명사·조사 보호')에서 바꿈.
+    # COM BreakNonLatinWord 0=어절·1=글자. HWPX에는 0→breakNonLatinWord="BREAK_WORD", 1→"KEEP_WORD"로
+    # 저장되고, 한글은 KEEP_WORD를 글자 단위·BREAK_WORD를 어절 단위로 조판한다 — XML 이름이 동작과 반대.
+    # 표의 짧은 칸·머리글만 표 후처리가 어절 단위 셀 문단 속성으로 바꾼다.
+    pset.SetItem('BreakNonLatinWord', 1)
     # LeftMargin works with 0.5× ratio (COM LeftMargin=X → hp:case hc:left=X/2)
     # Pass indent_left×2 so that hp:case stores indent_left exactly.
     # Always set explicitly (even 0) to prevent inheritance from the previous paragraph's LeftMargin.
@@ -2349,11 +2363,28 @@ _OFFICIAL_PAGE_MARGINS = {
 _OFFICIAL_LINE_SPACING = 160  # 정본 §7-3: 줄 간격 160% (apply_official_line_spacing가 header.xml에 강제)
 
 
+def _table_cell_only_para_pr_ids(section_root):
+    """표 셀 안에서만 쓰이는 문단 속성 id — 본문과 함께 쓰이는 속성은 빠진다."""
+    inside, outside = set(), set()
+    tc_tag, p_tag = f'{{{_NS_HP}}}tc', f'{{{_NS_HP}}}p'
+
+    def walk(element, in_cell):
+        for child in element:
+            nested = in_cell or child.tag == tc_tag
+            if child.tag == p_tag:
+                (inside if nested else outside).add(child.get('paraPrIDRef'))
+            walk(child, nested)
+
+    walk(section_root, False)
+    return inside - outside
+
+
 def apply_official_line_spacing(hwpx_path):
-    """Post-process header.xml: 모든 단락 속성(paraPr)의 줄 간격을 160%로 강제 (정본 §7-3).
+    """Post-process header.xml: 단락 속성(paraPr)의 줄 간격을 160%로 강제 (정본 §7-3).
 
     단락 속성은 header.xml의 hh:paraPr 정의에 저장되고 hp:p가 paraPrIDRef로 참조한다.
     기존 hh:lineSpacing이 있으면 값만 갱신(자식 순서 위험 0), 없으면 switch 뒤에 삽입한다.
+    표 셀 안에서만 쓰이는 속성은 건너뛴다 — 표 후처리가 준 셀 줄간격 150%(본청 실물형 표, 2026-11-30)를 지킨다.
     """
     if not os.path.exists(hwpx_path):
         return
@@ -2363,11 +2394,15 @@ def apply_official_line_spacing(hwpx_path):
     try:
         with zipfile.ZipFile(hwpx_path, 'r') as zf:
             header_xml = zf.read(header_name)
+            section_xml = zf.read('Contents/section0.xml') if 'Contents/section0.xml' in zf.namelist() else None
         for prefix, uri in re.findall(rb'xmlns:(\w+)="([^"]+)"', header_xml[:4096]):
             ET.register_namespace(prefix.decode(), uri.decode())
         root = ET.fromstring(header_xml)
+        cell_only = _table_cell_only_para_pr_ids(ET.fromstring(section_xml)) if section_xml else set()
         changed = False
         for para_pr in root.iter(f'{{{_NS_HH}}}paraPr'):
+            if para_pr.get('id') in cell_only:
+                continue
             line_spacing = para_pr.find(ls_tag)
             if line_spacing is None:
                 line_spacing = ET.Element(ls_tag)

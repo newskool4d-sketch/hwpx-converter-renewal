@@ -18,7 +18,8 @@ TABLE_ROLE_COMPARISON: Final = "comparison"
 TABLE_ROLE_CRITERIA: Final = "criteria"
 TABLE_ROLE_TWO_COLUMN: Final = "two_column"
 
-HEADER_FILL_COLOR: Final = 0xC8C8C8  # 정본 §8-2: 헤더 회색 배경 RGB 200
+# 머리글 연청 음영(본청 실물형 표, 2026-11-30 ICE Plan Studio 공문 조판 결정) — 정본 §8-2 회색(RGB 200)에서 바꿈.
+HEADER_FILL_COLOR: Final = 0xDFE6F7
 SCHEDULE_HEADER: Final = ("시작", "종료", "분", "내용", "담당")
 
 BUDGET_HEADER_TERMS: Final = ("예산", "예산액", "금액", "단가", "수량", "합계", "amount", "price", "total")

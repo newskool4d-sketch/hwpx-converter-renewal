@@ -233,9 +233,22 @@ class PdfHwpImageWriterTests(unittest.TestCase):
         self.assertEqual(values["LineSpacingType"], 0)
         self.assertEqual(values["LineSpacing"], 160)
         self.assertEqual(values["NextSpacing"], 200)
-        self.assertEqual(values["BreakNonLatinWord"], 0)
+        # 1=글자 단위(HWPX breakNonLatinWord="KEEP_WORD") — 2026-11-30 공문 조판 결정, 종전 0(어절)
+        self.assertEqual(values["BreakNonLatinWord"], 1)
         self.assertNotIn("RatioHangul", values)
         self.assertNotIn("SpacingHangul", values)
+
+    def test_character_shape_puts_one_face_in_all_seven_language_slots(self):
+        slots = ("Hangul", "Latin", "Hanja", "Japanese", "Other", "Symbol", "User")
+        for font, face in (("body", "휴먼명조"), ("table", "맑은 고딕")):
+            with self.subTest(font=font):
+                hwp = _FakeHwp()
+
+                converter.set_char_shape(hwp, height=1200, font=font)
+
+                action = next(action for name, kind, action in hwp.HAction.actions if name == "CharShape" and kind == "CreateAction")
+                self.assertEqual({action.set.items[f"FaceName{slot}"] for slot in slots}, {face})
+                self.assertEqual(action.set.items["Height"], 1200)
 
     def test_false_character_shape_execute_fails(self):
         hwp = _FakeHwp(execute_result=False)
