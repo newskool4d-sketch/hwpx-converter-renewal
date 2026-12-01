@@ -218,6 +218,23 @@ def _detect_list_item(line, clean=_clean_inline):
     return detect_official_list_item(line, clean, allow_roman=_ALLOW_ROMAN_LEVEL.get())
 
 
+def _heading_block(level, text, clean):
+    """DOCX·HTML 제목 — 공문 번호(1.·가.·Ⅰ. 등)로 시작하면 목록 항목, 아니면 제목(Markdown 파서와 같은 규칙).
+
+    번호 제목이 가운데 정렬 제목(H1~H3)으로 가지 않고 항목 체계 들여쓰기를 따르게 한다. 글머리(-·*)는 제목으로 둔다.
+    """
+    li_result = _detect_list_item(text, clean)
+    if li_result and li_result['marker'] != '•':
+        return {
+            'type': 'li',
+            'text': li_result['text'],
+            'depth': li_result['depth'],
+            'marker': li_result['marker'],
+            'content': li_result['content'],
+        }
+    return {'type': 'h', 'level': level, 'text': clean(text)}
+
+
 _ATTACHMENT_HEAD_PATTERN = re.compile(r'^붙임\s*[::]?\s+(\S.*)$')
 _ATTACHMENT_ITEM_PATTERN = re.compile(r'^\d{1,2}\.\s+.*\d+\s*(?:부|매|장|권|개|식|건)\.?\s*$')
 
@@ -607,7 +624,7 @@ def parse_html(text):
             level = min(int(node.name[1]), 3)
             value = node.get_text(' ', strip=True)
             if value:
-                blocks.append({'type': 'h', 'level': level, 'text': _plain_inline(value)})
+                blocks.append(_heading_block(level, value, _plain_inline))
         elif node.name == 'p':
             value = node.get_text(' ', strip=True)
             if value:
@@ -1778,7 +1795,7 @@ def _docx_text_block(para, text):
     style_name = para.style.name if para.style else ''
     heading_match = re.match(r'^(?:Heading|제목|머리말)\s*(\d+)$', style_name, re.IGNORECASE)
     if heading_match:
-        return {'type': 'h', 'level': max(1, min(int(heading_match.group(1)), 3)), 'text': text}
+        return _heading_block(max(1, min(int(heading_match.group(1)), 3)), text, lambda value: value.strip())
     depth = _list_depth(para)
     if depth >= 0:
         return {'type': 'li', 'text': text, 'depth': min(depth, 7)}

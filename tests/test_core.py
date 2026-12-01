@@ -72,6 +72,48 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(blocks[2]["type"], "li")
         self.assertEqual(blocks[2]["text"], "• 항목")
 
+    def test_html_numbered_headings_become_list_items_like_markdown(self):
+        blocks = converter.parse_html(
+            "<h1>운영 계획</h1><h2>1. 추진 배경</h2><h3>가. 법적 근거</h3><h2>Ⅱ. 추진 개요</h2><h2>- 참고</h2>"
+        )
+
+        self.assertEqual(blocks[0], {"type": "h", "level": 1, "text": "운영 계획"})
+        self.assertEqual(
+            [(b["type"], b.get("depth"), b.get("marker"), b["text"]) for b in blocks[1:4]],
+            [("li", 1, "1.", "1. 추진 배경"), ("li", 2, "가.", "가. 법적 근거"), ("li", 0, "Ⅱ.", "Ⅱ. 추진 개요")],
+        )
+        self.assertEqual(blocks[4], {"type": "h", "level": 2, "text": "- 참고"})  # 글머리는 제목으로 둔다
+
+    def test_docx_numbered_heading_styles_become_list_items(self):
+        from docx import Document
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "headings.docx"
+            document = Document()
+            document.add_heading("운영 계획", level=1)
+            document.add_heading("1. 추진 배경", level=2)
+            document.add_heading("가. 법적 근거", level=3)
+            document.save(path)
+
+            blocks = converter.parse_docx(path)
+
+        self.assertEqual(blocks[0], {"type": "h", "level": 1, "text": "운영 계획"})
+        self.assertEqual(
+            [(b["type"], b.get("depth"), b.get("marker"), b["text"]) for b in blocks[1:]],
+            [("li", 1, "1.", "1. 추진 배경"), ("li", 2, "가.", "가. 법적 근거")],
+        )
+
+    def test_numbered_heading_follows_sihaengmun_roman_rule(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "s.html"
+            path.write_text("<h2>Ⅰ. 개요</h2><h2>1. 목적</h2>", encoding="utf-8")
+
+            blocks = converter.detect_and_parse(str(path), doc_type="sihaengmun")
+
+        # 시행문은 로마숫자를 항목으로 보지 않는다 — Ⅰ.은 제목, 1.은 최상위 항목
+        self.assertEqual(blocks[0], {"type": "h", "level": 2, "text": "Ⅰ. 개요"})
+        self.assertEqual((blocks[1]["type"], blocks[1]["depth"]), ("li", 0))
+
     def test_markdown_table_keeps_escaped_pipe_inside_cell(self):
         blocks = converter.parse_markdown(
             "| 이름 | 값 |\n"
