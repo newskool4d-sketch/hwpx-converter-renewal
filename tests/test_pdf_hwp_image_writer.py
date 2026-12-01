@@ -238,6 +238,46 @@ class PdfHwpImageWriterTests(unittest.TestCase):
         self.assertNotIn("RatioHangul", values)
         self.assertNotIn("SpacingHangul", values)
 
+    def test_paragraph_alignment_uses_align_type_item(self):
+        # 실COM 2026-12-01: 'AlignType'만 hh:align horizontal에 남는다('Align'은 무시돼 전부 JUSTIFY로 저장됐음)
+        hwp = _FakeHwp()
+
+        converter.set_para_shape(hwp, align=3)
+
+        action = next(action for name, kind, action in hwp.HAction.actions if name == "ParagraphShape" and kind == "CreateAction")
+        self.assertEqual(action.set.items["AlignType"], 3)
+        self.assertNotIn("Align", action.set.items)
+
+    def test_block_alignment_values_follow_com_align_type(self):
+        # AlignType 0=양쪽·1=왼쪽·3=가운데 — 블록의 첫 ParagraphShape가 그 블록 문단의 정렬
+        cases = {
+            "h": ({"type": "h", "level": 1, "text": "제목"}, 3),
+            "p": ({"type": "p", "text": "본문"}, 0),
+            "li": ({"type": "li", "depth": 1, "marker": "1.", "text": "1. 항목"}, 0),
+            "bq": ({"type": "bq", "text": "인용"}, 1),
+            "code": ({"type": "code", "text": "code"}, 1),
+            "hr": ({"type": "hr"}, 3),
+            "image": ({"type": "image", "data": b"png", "extension": "png", "width_mm": 50, "height_mm": 20}, 3),
+            "official_header": ({"type": "official_header", "key": "수신", "value": "전체"}, 0),
+            "attachment": ({"type": "attachment", "text": "붙임  1. 자료 1부."}, 0),
+        }
+        for name, (block, expected) in cases.items():
+            with self.subTest(block=name):
+                hwp = _FakeHwp()
+
+                converter.build_doc(hwp, [block])
+
+                first = next(action for action_name, kind, action in hwp.HAction.actions if action_name == "ParagraphShape" and kind == "CreateAction")
+                self.assertEqual(first.set.items["AlignType"], expected)
+
+    def test_table_cells_send_header_center_and_body_left(self):
+        hwp = _FakeHwp()
+
+        converter.insert_table(hwp, ["구분"], [["내용"]])
+
+        aligns = [action.set.items["AlignType"] for name, kind, action in hwp.HAction.actions if name == "ParagraphShape" and kind == "CreateAction"]
+        self.assertEqual(aligns, [3, 1])
+
     def test_character_shape_puts_one_face_in_all_seven_language_slots(self):
         slots = ("Hangul", "Latin", "Hanja", "Japanese", "Other", "Symbol", "User")
         for font, face in (("body", "휴먼명조"), ("table", "맑은 고딕")):

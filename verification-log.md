@@ -289,3 +289,43 @@
 - 후속(같은 날):
   - `~/.claude/to_hwpx_com.py`는 이 저장소 원래 checkout에 위임하는 wrapper로 확인. 원래 checkout `main`을 `23f04ec`에서 `c30d80a`로 fast-forward함(사용자 선택, 푸시 안 함). wrapper 경로로 개정 정본 값 15/15 로드, `--help` 정상 — 실COM 변환은 안 함.
   - 정본 §10(행 높이·점검표 표현)도 현행 코드에 맞게 로컬 반영(12,204 → 12,461 bytes, 초안과 바이트 동일).
+
+## 2026-12-01 COM 문단 정렬 결함 수정 — `'Align'` → `'AlignType'`, 제목 가운데 (브랜치 `claude/wonderful-blackburn-6b3a42`, 기준 `ee107e4`)
+
+- 실COM 탐침(새 문서, 항목만 바꿔 저장 후 `hh:align horizontal` 판독, COM 재조회값 병기):
+  - `'Align'=3` → JUSTIFY(재조회 0) — 없는 항목이라 오류 없이 무시. 10-13 이후 모든 본문 문단이 양쪽 정렬로 저장된 원인.
+  - `'AlignType'` 0~5 → JUSTIFY·LEFT·RIGHT·CENTER·DISTRIBUTE·DISTRIBUTE_SPACE(재조회값 일치).
+  - 목록 여백(`LeftMargin` 1800 → hc:left 900) 뒤 `LeftMargin` 0을 명시하면 0으로 저장, 지정하지 않을 때만 900 상속. `set_para_shape`는 항상 명시하므로 `fix_body_text_prid`가 목록 바로 뒤 제목·구분선·그림을 paraPr 0(양쪽)으로 되돌리는 일은 없음(아래 실측으로도 확인). 같은 함수 독스트링의 'LeftMargin 0 무시' 서술은 명시 0에는 맞지 않음(코드 변경 없음).
+- 변경:
+  - `set_para_shape`: `SetItem('Align', …)` → `SetItem('AlignType', …)`, 값 대응 주석.
+  - 제목(번호 없는 H1~H3, XLSX 시트 제목 포함) 정렬값 1 → 3: 탐침상 1은 왼쪽이라 항목 이름만 고치면 '제목 가운데'가 되지 않음. 첫 커밋부터 표 머리글 3(가운데)·내용 칸 1(왼쪽)으로 Vault §8-2·§8-3과 맞게 써 온 같은 번호 체계상 제목 1은 왼쪽 의도였을 수 있음 — 가운데는 이번 작업 완료 기준(제목 H1~H3 가운데)·Vault §9-2(양식 문서 H1 가운데)에 따른 결정. 되돌리려면 `build_doc` 제목 분기 한 줄.
+  - 그 밖의 지정값은 그대로: 인용·코드 1(왼쪽), 구분선·그림 3(가운데), 본문·목록·공문 머리·붙임 0(양쪽). 표 셀 COM 값(3·1)은 표 후처리(`ensure_cell_para_pr`)가 열 판정으로 다시 정함 — `table_model.TableCellStyle`에 주석만 추가.
+- 테스트(COM 대역, +6건): `AlignType` 전송·`Align` 미전송, 블록별 첫 문단 정렬값(h·hr·image 3 / bq·code 1 / p·li·official_header·attachment 0), 표 셀 머리글 3·내용 1, 정렬이 남는 새 구조의 후처리 사슬(머리글 셀이 구분선과 가운데 속성 공유·내용 셀이 왼쪽 속성 단독 → 셀은 150% 복제·열 판정 정렬, 구분선 가운데·160% 유지, 본문 양쪽·160%, 번호 연속·itemCnt 일치).
+- unittest: 467 OK(skip 3). 기준선 실행(코드 변경 전) 1회는 `test_cooperative_timeout_remains_timeout_after_child_cleanup` 1건 오류(2초 제한 자식 프로세스 정리 파일 미생성, 다른 세션 동시 작업 중 부하) — 단독 5/5 통과·변경 후 전체 실행 통과로 시간 의존 불안정으로 판단.
+- 실COM 변경 전·후 각 1회(420초 제한): 시작 전 `Hwp.exe` 0개(조회 명령은 실행 중 프로세스로 동작 확인), `DispatchEx` 전후 PID 비교로 새 `-Automation -Embedding` 인스턴스 1개에서만 실행(PID 21856·30496), 보안 모듈 `FilePathCheckerModule`, 창 숨김, `Quit` 정상·종료 후 `Hwp.exe` 0개.
+- 견본 6건(정렬 전용 견본 + `sample.md`·`sample_complex.md`·`table_profiles_9.md`·`sample_official.md` 시행문·끝 표시·`sample.xlsx`, 견본별 출력 폴더) — 문단을 paraPr 번호가 아니라 해석된 속성으로 대조:
+  - 정렬 외 차이 0(문단 속성·글자 속성·텍스트 해시·문단/표/셀/그림 수·변환 노트·한글 PDF 쪽 수 모두 같음). 정합성 문제 전·후 0(charPr·paraPr 0부터·borderFill 1부터 번호 연속, 모든 itemCnt, 참조 해석). 편집기 안전 게이트 PASS 6/6, 스키마 문제 0(패키지 경고 1종은 11-30과 같음).
+  - 정렬 변경: 정렬 견본 제목 4(H1·H2·H2 목록 바로 뒤·H3 글머리 바로 뒤)·구분선 2(목록 바로 뒤·표 뒤)·그림 1(목록 바로 뒤) JUSTIFY→CENTER, 인용 2·코드 1 JUSTIFY→LEFT / `sample.md`·`table_profiles_9.md` H1, `sample.xlsx` 시트 제목 JUSTIFY→CENTER / `sample_complex.md`·`sample_official.md`는 번호 없는 제목이 없어 변경 없음.
+  - paraPr 개수 견본마다 +3(참조 판독으로 확인): ① COM이 셀에 준 가운데·왼쪽 원본 속성이 더는 본문 속성과 합쳐지지 않고, 표 후처리가 셀을 복제 속성으로 옮긴 뒤 참조 없이 남음(정렬 견본은 가운데 원본을 구분선이 함께 써서 왼쪽 1개만) ② 셀 복제는 (원본, 셀 서식)마다 하나라, 셀이 원본 하나를 공유하던 종전 2개에서 머리글 원본·내용 원본으로 나뉘어 3개(머리글 원본·내용 원본의 짧은 칸 복제는 내용이 같음). 번호·itemCnt·참조 정합성 영향 없음.
+- 범위 메모(미실측): 번호가 붙은 제목을 목록으로 바꾸는 처리는 Markdown 파서에만 있음. DOCX(제목 스타일)·HTML(`h1`~`h6`)·PDF 편집 경로(opendataloader heading)·kordoc IR의 제목은 '1. 추진 배경'처럼 번호가 있어도 `h`로 남아 이번 변경으로 가운데 정렬됨. 실COM 실측은 Markdown·XLSX만 함.
+- 세션 B가 실행한 코드는 이 커밋의 코드와 같음(세션 B 뒤 바뀐 파일은 `verification-log.md`뿐).
+
+## 2026-12-01 DOCX·HTML 번호 제목 → 목록 항목 (사용자 지시)
+
+- 지시: "DOCX·HTML 제목도 번호 있으면 목록으로 바꿔줘" — 위 제목 가운데 정렬 뒤, 번호 붙은 제목(1. 추진 배경 등)이 가운데 제목으로 가던 범위 메모에 대한 결정.
+- 변경: `_heading_block` 추가 — Markdown 파서와 같은 규칙(`_detect_list_item`, 글머리 `•` 제외, 시행문은 로마숫자 미인식)으로 번호 제목은 `li`(단계·기호·내용), 나머지는 `h`. HTML `h1`~`h6`(`_plain_inline` 정리)과 DOCX 제목 스타일(Heading·제목·머리말 N, 원문 그대로)에 적용. Markdown 경로는 그대로.
+- 범위 밖(그대로): PDF 편집 경로(opendataloader heading)·kordoc IR 제목 — 번호가 있어도 `h`(가운데)로 남음. → 아래 후속 항목에서 적용.
+- 테스트 +3: HTML 번호 제목 단계(1.→1, 가.→2, Ⅱ.→0)·일반 제목·글머리 제목 유지, DOCX 제목 스타일, 시행문 로마숫자 규칙. unittest 470 OK(skip 3).
+- 실COM 1회(420초 제한): 시작 전 사용자 열람용 한글 1개(PID 26676, 자동화 아님, 다른 저장소 문서)·`-Automation` 0개 확인, 새 자동화 인스턴스(PID 42844)에서만 실행·정상 종료, 사용자 창 미접촉. DOCX·HTML 견본(번호 없는 제목 2·Ⅰ./1./가. 제목 3·본문 1): 번호 없는 제목 CENTER(PDF 가운데 297.5pt), 번호 제목 JUSTIFY 목록 0·1·2단계(PDF 시작 77.1·79.9·84.1pt), 두 형식 결과 같음. 정합성 문제 0, 변환 노트 0, 편집기 안전 게이트 PASS 2/2, 한글 재열람·PDF 내보내기 정상.
+
+## 2026-12-01 PDF 편집 경로·kordoc 번호 제목 → 목록 항목 (사용자 지시)
+
+- 지시: "PDF·kordoc 제목도 번호 있으면 목록으로 바꿔줘".
+- 변경: `_odl_element_to_blocks`의 heading 분기와 `parse_kordoc_document`(kordoc IR → 블록 직후)에 `_heading_block` 적용 — DOCX·HTML·Markdown과 같은 규칙. `document_ir.py`는 변환기 규칙에 의존하지 않게 그대로 두고 호출 쪽에서 바꿈. 제목 원문은 그대로(앞뒤 공백만 제거).
+- 테스트 +2: PDF heading(번호 제목 단계, PDF 추출식 붙은 기호 '가.법적' 정규화, 일반·글머리 제목 유지), kordoc(계획서 Ⅰ./1./가. → 0·1·2단계, 시행문 로마숫자 미인식). unittest 472 OK(skip 3).
+- 실제 엔진 읽기(한글 COM 불필요 단계):
+  - kordoc: 원본 checkout의 기설치 `deps/kordoc`을 `HWPX_KORDOC_HOME`으로 지정(새 설치 없음), 제목 스타일 DOCX → 번호 없는 제목 2 `h`, Ⅰ./1./가. 제목 목록 0·1·2단계, 본문 `p`.
+  - PDF 편집 경로: 맑은 고딕 굵은 큰 글자 제목 5개 PDF → opendataloader가 5개 모두 heading으로 분류, 제목 분기 호출 기록상 번호 제목 3개가 목록(0·1·2단계), 나머지 2개 `h`.
+  - 한글 조판(목록·제목 블록 → 정렬·들여쓰기)은 바로 위 DOCX·HTML 실COM 실측과 같은 블록이라 실COM 재실행 안 함.
+- 참고: 세션 scratchpad가 작업 중 정리돼 앞선 실측 산출물(HWPX·PDF)은 남아 있지 않음. 수치는 이 기록과 세션 노트 폴더 `com-align-fix-2026-12-01.md`에 있음.
+- 한글 PDF 실측(정렬 견본, A4 폭 595.0pt·가운데 297.5pt): 제목 4개·그림·구분선 가운데 297.5~297.6pt(종전 왼쪽 여백 70.9pt에서 시작), 인용·코드 위치 변화 없음(한 줄이라 종전 양쪽 정렬과 같게 보임).

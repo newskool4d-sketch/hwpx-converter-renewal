@@ -127,6 +127,29 @@ class DocumentIRTests(unittest.TestCase):
         self.assertIn('READ_WARNING', '\n'.join(notes))
         self.assertNotIn('비공개 문서 발췌', '\n'.join(notes))
 
+    def test_kordoc_numbered_headings_become_list_items_like_other_inputs(self):
+        data = {'blocks': [
+            {'type': 'heading', 'level': 1, 'text': '운영 계획'},
+            {'type': 'heading', 'level': 1, 'text': 'Ⅰ. 추진 개요'},
+            {'type': 'heading', 'level': 2, 'text': '1. 추진 배경'},
+            {'type': 'heading', 'level': 3, 'text': '가. 법적 근거'},
+        ]}
+        response = {'ok': True, 'status': 'success', 'data': data, 'warnings': [], 'error': None}
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'document.hwpx'
+            source.write_bytes(b'fixture')
+            with patch('kordoc_client.KordocClient.request', return_value=response):
+                plan = converter.detect_and_parse(source, input_engine='kordoc')
+                sihaengmun = converter.detect_and_parse(source, input_engine='kordoc', doc_type='sihaengmun')
+        self.assertEqual(plan[0], {'type': 'h', 'level': 1, 'text': '운영 계획'})
+        self.assertEqual(
+            [(b['type'], b.get('depth'), b.get('marker'), b['text']) for b in plan[1:]],
+            [('li', 0, 'Ⅰ.', 'Ⅰ. 추진 개요'), ('li', 1, '1.', '1. 추진 배경'), ('li', 2, '가.', '가. 법적 근거')],
+        )
+        # 시행문은 로마숫자를 항목으로 보지 않는다
+        self.assertEqual(sihaengmun[1], {'type': 'h', 'level': 1, 'text': 'Ⅰ. 추진 개요'})
+        self.assertEqual((sihaengmun[2]['type'], sihaengmun[2]['depth']), ('li', 0))
+
     def test_conversion_rejects_same_source_before_com(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'original.hwpx'

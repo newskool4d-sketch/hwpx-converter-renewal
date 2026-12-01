@@ -218,6 +218,23 @@ def _detect_list_item(line, clean=_clean_inline):
     return detect_official_list_item(line, clean, allow_roman=_ALLOW_ROMAN_LEVEL.get())
 
 
+def _heading_block(level, text, clean):
+    """DOCX·HTML·PDF 편집 경로·kordoc 제목 — 공문 번호(1.·가.·Ⅰ. 등)로 시작하면 목록 항목, 아니면 제목(Markdown 파서와 같은 규칙).
+
+    번호 제목이 가운데 정렬 제목(H1~H3)으로 가지 않고 항목 체계 들여쓰기를 따르게 한다. 글머리(-·*)는 제목으로 둔다.
+    """
+    li_result = _detect_list_item(text, clean)
+    if li_result and li_result['marker'] != '•':
+        return {
+            'type': 'li',
+            'text': li_result['text'],
+            'depth': li_result['depth'],
+            'marker': li_result['marker'],
+            'content': li_result['content'],
+        }
+    return {'type': 'h', 'level': level, 'text': clean(text)}
+
+
 _ATTACHMENT_HEAD_PATTERN = re.compile(r'^붙임\s*[::]?\s+(\S.*)$')
 _ATTACHMENT_ITEM_PATTERN = re.compile(r'^\d{1,2}\.\s+.*\d+\s*(?:부|매|장|권|개|식|건)\.?\s*$')
 
@@ -607,7 +624,7 @@ def parse_html(text):
             level = min(int(node.name[1]), 3)
             value = node.get_text(' ', strip=True)
             if value:
-                blocks.append({'type': 'h', 'level': level, 'text': _plain_inline(value)})
+                blocks.append(_heading_block(level, value, _plain_inline))
         elif node.name == 'p':
             value = node.get_text(' ', strip=True)
             if value:
@@ -888,7 +905,7 @@ def _odl_element_to_blocks(element):
         level = min(max(int(element.get("heading level", 1)), 1), 3)
         content = element.get("content", "").strip()
         if content:
-            blocks.append({"type": "h", "level": level, "text": content})
+            blocks.append(_heading_block(level, content, str.strip))
 
     elif etype in ("paragraph", "caption"):
         content = element.get("content", "").strip()
@@ -1778,7 +1795,7 @@ def _docx_text_block(para, text):
     style_name = para.style.name if para.style else ''
     heading_match = re.match(r'^(?:Heading|제목|머리말)\s*(\d+)$', style_name, re.IGNORECASE)
     if heading_match:
-        return {'type': 'h', 'level': max(1, min(int(heading_match.group(1)), 3)), 'text': text}
+        return _heading_block(max(1, min(int(heading_match.group(1)), 3)), text, lambda value: value.strip())
     depth = _list_depth(para)
     if depth >= 0:
         return {'type': 'li', 'text': text, 'depth': min(depth, 7)}
@@ -1864,6 +1881,8 @@ def parse_kordoc_document(file_path, package_dir=None):
         error = response.get('error') or {}
         raise RuntimeError('kordoc 읽기 실패: ' + str(error.get('message') or response.get('status')))
     blocks, warnings = kordoc_to_blocks(response['data'])
+    # 번호 제목은 다른 입력 경로와 같이 목록 항목으로(document_ir은 변환기 규칙에 의존하지 않게 여기서 바꾼다).
+    blocks = [_heading_block(block['level'], block['text'], str.strip) if block.get('type') == 'h' else block for block in blocks]
     # Parser warnings may quote document content; regular conversion logs only
     # carry codes. Full details remain in the explicitly requested parse report.
     for warning in response.get('warnings', []):
@@ -2101,7 +2120,9 @@ def set_para_shape(hwp, align=0, space_before=0, space_after=0, indent_left=0, i
     act = hwp.CreateAction('ParagraphShape')
     pset = act.CreateSet()
     act.GetDefault(pset)
-    pset.SetItem('Align', align)
+    # 정렬 항목은 'AlignType'(실COM 2026-12-01 확인): 0=양쪽(JUSTIFY)·1=왼쪽(LEFT)·2=오른쪽(RIGHT)·3=가운데(CENTER)·
+    # 4=배분(DISTRIBUTE)·5=나눔(DISTRIBUTE_SPACE). 종전 'Align'은 없는 항목이라 오류 없이 무시돼 모든 문단이 양쪽 정렬로 저장됐다.
+    pset.SetItem('AlignType', align)
     pset.SetItem('LineSpacingType', 0)
     pset.SetItem('LineSpacing', 160)
     pset.SetItem('PrevSpacing', space_before)
@@ -2868,7 +2889,8 @@ def build_doc(hwp, blocks, doc_type='plan'):
             heights = {1: 1600, 2: 1400, 3: 1300}
             sbefore = {1: 500, 2: 400, 3: 300}
             safter = {1: 250, 2: 200, 3: 150}
-            set_para_shape(hwp, align=1, space_before=sbefore.get(lv, 300), space_after=safter.get(lv, 150))
+            # 제목(번호 없는 H1~H3)은 가운데(3) — 종전 값 1은 AlignType상 왼쪽이었고, 'Align' 결함으로 실제로는 양쪽 정렬이었다.
+            set_para_shape(hwp, align=3, space_before=sbefore.get(lv, 300), space_after=safter.get(lv, 150))
             set_char_shape(hwp, height=heights.get(lv, 1300), bold=True, font='body')
             insert_text(hwp, blk['text'])
             break_para(hwp)
