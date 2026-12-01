@@ -21,7 +21,7 @@ NS = {"hh": HH, "hp": HP, "hc": HC}
 LONG_TEXT = "참여 학생의 이동 동선과 활동 장소를 확인하고 담당자별 안내 사항과 비상 연락 체계를 사전에 점검한다."
 
 
-def para_pr_xml(pid, next_case, next_default):
+def para_pr_xml(pid, next_case, next_default, horizontal="JUSTIFY"):
     def block(tag, next_value):
         required = ' hp:required-namespace="http://www.hancom.co.kr/hwpml/2016/HwpUnitChar"' if tag == "case" else ""
         return (
@@ -34,7 +34,7 @@ def para_pr_xml(pid, next_case, next_default):
 
     return (
         f'<hh:paraPr id="{pid}" tabPrIDRef="0" condense="0" fontLineHeight="0" snapToGrid="1" suppressLineNumbers="0" checked="0">'
-        '<hh:align horizontal="JUSTIFY" vertical="BASELINE"/><hh:heading type="NONE" idRef="0" level="0"/>'
+        f'<hh:align horizontal="{horizontal}" vertical="BASELINE"/><hh:heading type="NONE" idRef="0" level="0"/>'
         '<hh:breakSetting breakLatinWord="KEEP_WORD" breakNonLatinWord="KEEP_WORD" widowOrphan="0" '
         'keepWithNext="0" keepLines="0" pageBreakBefore="0" lineWrap="BREAK"/>'
         '<hh:autoSpacing eAsianEng="0" eAsianNum="0"/>'
@@ -221,6 +221,78 @@ class CellTextStyleChainTests(unittest.TestCase):
         # 원본 2개 + 셀 전용 2종(가운데·어절 / 양쪽·글자) — 표마다 늘지 않고 원본 속성별로 하나씩
         self.assertEqual(len(self.header.findall(".//hh:paraPr", NS)), 4)
         self.assertEqual(len(self.header.findall(".//hh:charPr", NS)), 5)
+
+
+class AlignedComOutputChainTests(unittest.TestCase):
+    """COM 정렬이 남는 구조(AlignType, 2026-12-01): 머리글 셀은 구분선과 가운데 속성을 공유, 내용 셀은 왼쪽 속성을 혼자 쓴다."""
+
+    @classmethod
+    def setUpClass(cls):
+        header = (
+            f'<hh:head xmlns:hh="{HH}" xmlns:hc="{HC}" xmlns:hp="{HP}"><hh:refList>'
+            '<hh:borderFills itemCnt="1"><hh:borderFill id="1" threeD="0" shadow="0" centerLine="NONE" breakCellSeparateLine="0"/></hh:borderFills>'
+            f'<hh:charProperties itemCnt="3">{char_pr_xml(0, 1300)}{char_pr_xml(1, 1200)}{char_pr_xml(2, 1200, bold=True)}</hh:charProperties>'
+            # 1 = 본문 양쪽, 2 = 가운데(구분선·머리글 셀 공용), 3 = 왼쪽(내용 셀 전용)
+            f'<hh:paraProperties itemCnt="4">{para_pr_xml(0, 0, 0)}{para_pr_xml(1, 100, 200)}'
+            f'{para_pr_xml(2, 100, 200, "CENTER")}{para_pr_xml(3, 100, 200, "LEFT")}</hh:paraProperties>'
+            "</hh:refList></hh:head>"
+        )
+        trs = "".join(
+            "<hp:tr>" + "".join(
+                cell_xml(r, c, text, 2 if r == 0 else 1).replace('paraPrIDRef="1"', f'paraPrIDRef="{2 if r == 0 else 3}"')
+                for c, text in enumerate(row)
+            ) + "</hp:tr>"
+            for r, row in enumerate(ROWS)
+        )
+        section = (
+            f'<hp:sec xmlns:hp="{HP}">'
+            '<hp:p id="1" paraPrIDRef="1"><hp:run charPrIDRef="0"><hp:t>표 앞 본문</hp:t></hp:run></hp:p>'
+            '<hp:p id="2" paraPrIDRef="1"><hp:run charPrIDRef="1">'
+            '<hp:tbl rowCnt="3" colCnt="2" borderFillIDRef="1"><hp:sz width="45354" height="2700"/>'
+            '<hp:pos treatAsChar="0"/><hp:inMargin left="510" right="510" top="141" bottom="141"/>'
+            f"{trs}</hp:tbl></hp:run></hp:p>"
+            '<hp:p id="3" paraPrIDRef="2"><hp:run charPrIDRef="0"><hp:t>──────</hp:t></hp:run></hp:p>'
+            "</hp:sec>"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "aligned.hwpx"
+            with zipfile.ZipFile(path, "w") as zf:
+                zf.writestr("Contents/header.xml", header.encode("utf-8"))
+                zf.writestr("Contents/section0.xml", section.encode("utf-8"))
+            run_editable_postprocess_chain(path)
+            with zipfile.ZipFile(path) as zf:
+                cls.header = ET.fromstring(zf.read("Contents/header.xml"))
+                cls.section = ET.fromstring(zf.read("Contents/section0.xml"))
+
+    def para_pr_of(self, paragraph):
+        return self.header.find(f'.//hh:paraPr[@id="{paragraph.get("paraPrIDRef")}"]', NS)
+
+    def test_centered_body_paragraph_keeps_center_and_160_percent(self):
+        rule = self.section.find('hp:p[@id="3"]', NS)
+        self.assertEqual(rule.get("paraPrIDRef"), "2")
+        para_pr = self.para_pr_of(rule)
+        self.assertEqual(para_pr.find("hh:align", NS).get("horizontal"), "CENTER")
+        self.assertEqual(set(line_spacings(para_pr)), {"160"})
+
+    def test_cells_use_150_percent_clones_with_column_rule_alignment(self):
+        styles = {}
+        for tc in self.section.iter(f"{{{HP}}}tc"):
+            addr = tc.find("hp:cellAddr", NS)
+            para_pr = self.para_pr_of(tc.find(".//hp:p", NS))
+            self.assertNotIn(para_pr.get("id"), ("1", "2", "3"))
+            self.assertEqual(set(line_spacings(para_pr)), {"150"})
+            styles[(int(addr.get("rowAddr")), int(addr.get("colAddr")))] = para_pr.find("hh:align", NS).get("horizontal")
+        self.assertEqual(styles, {(0, 0): "CENTER", (0, 1): "CENTER", (1, 0): "CENTER", (2, 0): "CENTER", (1, 1): "JUSTIFY", (2, 1): "JUSTIFY"})
+
+    def test_body_text_stays_justify_160_and_ids_stay_contiguous(self):
+        body = self.para_pr_of(self.section.find('hp:p[@id="1"]', NS))
+        self.assertEqual(body.find("hh:align", NS).get("horizontal"), "JUSTIFY")
+        self.assertEqual(set(line_spacings(body)), {"160"})
+        for container_tag, item_tag in (("charProperties", "charPr"), ("paraProperties", "paraPr")):
+            container = self.header.find(f".//hh:{container_tag}", NS)
+            ids = [int(item.get("id")) for item in container.findall(f"hh:{item_tag}", NS)]
+            self.assertEqual(ids, list(range(len(ids))), container_tag)
+            self.assertEqual(container.get("itemCnt"), str(len(ids)), container_tag)
 
 
 class LineSpacingCellExclusionTests(unittest.TestCase):

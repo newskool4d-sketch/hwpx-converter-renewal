@@ -2101,7 +2101,9 @@ def set_para_shape(hwp, align=0, space_before=0, space_after=0, indent_left=0, i
     act = hwp.CreateAction('ParagraphShape')
     pset = act.CreateSet()
     act.GetDefault(pset)
-    pset.SetItem('Align', align)
+    # 정렬 항목은 'AlignType'(실COM 2026-12-01 확인): 0=양쪽(JUSTIFY)·1=왼쪽(LEFT)·2=오른쪽(RIGHT)·3=가운데(CENTER)·
+    # 4=배분(DISTRIBUTE)·5=나눔(DISTRIBUTE_SPACE). 종전 'Align'은 없는 항목이라 오류 없이 무시돼 모든 문단이 양쪽 정렬로 저장됐다.
+    pset.SetItem('AlignType', align)
     pset.SetItem('LineSpacingType', 0)
     pset.SetItem('LineSpacing', 160)
     pset.SetItem('PrevSpacing', space_before)
@@ -2868,7 +2870,8 @@ def build_doc(hwp, blocks, doc_type='plan'):
             heights = {1: 1600, 2: 1400, 3: 1300}
             sbefore = {1: 500, 2: 400, 3: 300}
             safter = {1: 250, 2: 200, 3: 150}
-            set_para_shape(hwp, align=1, space_before=sbefore.get(lv, 300), space_after=safter.get(lv, 150))
+            # 제목(번호 없는 H1~H3)은 가운데(3) — 종전 값 1은 AlignType상 왼쪽이었고, 'Align' 결함으로 실제로는 양쪽 정렬이었다.
+            set_para_shape(hwp, align=3, space_before=sbefore.get(lv, 300), space_after=safter.get(lv, 150))
             set_char_shape(hwp, height=heights.get(lv, 1300), bold=True, font='body')
             insert_text(hwp, blk['text'])
             break_para(hwp)

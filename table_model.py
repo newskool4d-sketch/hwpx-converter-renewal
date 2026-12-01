@@ -22,6 +22,7 @@ from table_roles import table_widths_for
 
 @dataclass(frozen=True, slots=True)
 class TableCellStyle:
+    # COM AlignType 값(3=가운데·1=왼쪽). 셀 문단의 최종 정렬은 표 후처리(ensure_cell_para_pr)가 열 판정으로 다시 정한다.
     header_align: int = 3
     body_align: int = 1
     header_fill_color: int = HEADER_FILL_COLOR
