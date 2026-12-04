@@ -34,5 +34,5 @@ FONT_BOLD: Final = (ui_design.UI_FONT_FAMILY[0], 10, "bold")
 FONT_SMALL: Final = (ui_design.UI_FONT_FAMILY[0], 9)
 FONT_TITLE: Final = (ui_design.UI_FONT_FAMILY[0], 15, "bold")
 EDITABLE_FORMATTING_NOTICE: Final = (
-    "편집: 줄간격 160% · 아래 2 · 장평/자간 기본 · 어절 보호"
+    "편집: 줄간격 160% · 아래 2 · 장평/자간 기본 · 글자 단위"
 )
