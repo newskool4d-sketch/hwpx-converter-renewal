@@ -24,7 +24,7 @@ class UiDesignContractTests(unittest.TestCase):
         from gui_theme import EDITABLE_FORMATTING_NOTICE
 
         self.assertLessEqual(len(EDITABLE_FORMATTING_NOTICE), 40)
-        for required_text in ("160%", "아래 2", "장평/자간", "어절 보호"):
+        for required_text in ("160%", "아래 2", "장평/자간", "글자 단위"):
             self.assertIn(required_text, EDITABLE_FORMATTING_NOTICE)
 
     def test_state_colors_are_complete_immutable_and_semantic_only(self) -> None:
