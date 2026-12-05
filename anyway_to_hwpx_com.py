@@ -364,6 +364,13 @@ def parse_markdown(text, source_dir=None):
             i += 1
             continue
 
+        if _MD_HTML_TABLE_OPEN.match(stripped_line):
+            html_tables = _markdown_html_tables(lines, i)
+            if html_tables is not None:
+                blocks.extend(html_tables[0])
+                i = html_tables[1]
+                continue
+
         if line.strip().startswith('|') and i + 1 < len(lines) and _is_separator(lines[i + 1]):
             header = _parse_table_row(line)
             i += 2
@@ -654,31 +661,65 @@ def parse_html(text):
                 depth = len(node.find_parents(['ul', 'ol'])) - 1
                 blocks.append({'type': 'li', 'text': _plain_inline(value), 'depth': max(depth, 0)})
         elif node.name == 'table':
-            source_rows = []
-            open_spans = 0  # 위 행의 rowspan이 아직 덮고 있는 행 수
-            for tr in node.find_all('tr'):
-                cells = [
-                    SourceCell(
-                        text=cell.get_text(' ', strip=True),
-                        row_span=_html_span(cell.get('rowspan')),
-                        col_span=_html_span(cell.get('colspan')),
-                    )
-                    for cell in tr.find_all(['th', 'td'])
-                ]
-                # 빈 <tr>도 rowspan이 덮는 자리면 남겨야 다음 행이 옆으로 밀리지 않는다.
-                if cells or open_spans > 0:
-                    source_rows.append(cells)
-                open_spans = max([open_spans - 1] + [cell.row_span - 1 for cell in cells])
-            grid, merged_cells = expand_spanned_rows(source_rows)
-            header, rows = block_rows_from_grid(grid)
-            if header:
-                block = (
-                    {'type': 'table', 'header': header, 'rows': rows, 'table_source': 'html', 'merged_cells': merged_cells}
-                    if merged_cells
-                    else {'type': 'table', 'header': header, 'rows': rows, 'table_source': 'html'}
-                )
+            block = _html_table_block(node)
+            if block is not None:
                 blocks.append(block)
     return blocks
+
+
+def _html_table_block(node):
+    """HTML <table> 요소를 표 블록으로 — 병합(rowspan·colspan)은 merged_cells로 남긴다. 머리 행이 없으면 None."""
+    source_rows = []
+    open_spans = 0  # 위 행의 rowspan이 아직 덮고 있는 행 수
+    for tr in node.find_all('tr'):
+        cells = [
+            SourceCell(
+                text=cell.get_text(' ', strip=True),
+                row_span=_html_span(cell.get('rowspan')),
+                col_span=_html_span(cell.get('colspan')),
+            )
+            for cell in tr.find_all(['th', 'td'])
+        ]
+        # 빈 <tr>도 rowspan이 덮는 자리면 남겨야 다음 행이 옆으로 밀리지 않는다.
+        if cells or open_spans > 0:
+            source_rows.append(cells)
+        open_spans = max([open_spans - 1] + [cell.row_span - 1 for cell in cells])
+    grid, merged_cells = expand_spanned_rows(source_rows)
+    header, rows = block_rows_from_grid(grid)
+    if not header:
+        return None
+    if merged_cells:
+        return {'type': 'table', 'header': header, 'rows': rows, 'table_source': 'html', 'merged_cells': merged_cells}
+    return {'type': 'table', 'header': header, 'rows': rows, 'table_source': 'html'}
+
+
+_MD_HTML_TABLE_OPEN = re.compile(r'<table\b', re.IGNORECASE)
+_MD_HTML_TABLE_CLOSE = re.compile(r'</table\s*>', re.IGNORECASE)
+
+
+def _markdown_html_tables(lines, start):
+    """Markdown 본문에서 start 줄에 시작하는 HTML 표를 읽는다 → (표 블록들, 다음 줄 번호) 또는 None.
+
+    병합 셀은 파이프 표로 적을 수 없어 HTML 표로 적는다(이 앱의 Markdown 내보내기도 그렇게 낸다).
+    닫는 </table>이 없거나 beautifulsoup4가 없거나 표로 읽히지 않으면 None — 종전대로 글로 처리한다.
+    """
+    depth = 0
+    end = None
+    for index in range(start, len(lines)):
+        depth += len(_MD_HTML_TABLE_OPEN.findall(lines[index])) - len(_MD_HTML_TABLE_CLOSE.findall(lines[index]))
+        if depth <= 0:
+            end = index
+            break
+    if end is None:
+        return None
+    try:
+        from bs4 import BeautifulSoup
+    except ImportError:
+        return None
+    soup = BeautifulSoup('\n'.join(lines[start:end + 1]), 'html.parser')
+    tables = [node for node in soup.find_all('table') if node.find_parent('table') is None]
+    blocks = [block for block in (_html_table_block(node) for node in tables) if block is not None]
+    return (blocks, end + 1) if blocks else None
 
 
 def parse_csv_file(path):
